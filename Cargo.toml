@@ -3,10 +3,10 @@ name = "rust-beanstalkd"
 version = "0.1.0"
 edition = "2024"
 
-
 [dependencies]
-tokio = { version = "1.39", features = ["full"] }
-bytes = "1.6"
+tokio = { version = "1.0", features = ["full"] }
+tokio-util = "0.7"
+bytes = "1.0"
 parking_lot = "0.12"
 thiserror = "1.0"
 serde = { version = "1.0", features = ["derive"] }
@@ -14,6 +14,8 @@ serde_json = "1.0"
 serde_bytes ="0.11"
 serde_yaml = "0.8"
 futures = "0.3"
+log = "0.4"
+env_logger = "0.11"
 
 [dev-dependencies]
 tokio-test = "0.4"

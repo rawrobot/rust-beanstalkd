@@ -8,10 +8,4 @@ pub enum ServerError {
 
     #[error("Protocol error: {0}")]
     Protocol(String),
-
-    #[error("Connection closed")]
-    ConnectionClosed,
-
-    #[error("Timeout")]
-    Timeout,
 }

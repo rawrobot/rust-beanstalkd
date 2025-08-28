@@ -14,12 +14,6 @@ pub enum ParseError {
 
     #[error("Unexpected extra arguments")]
     ExtraArguments,
-
-    #[error("Invalid number: {0}")]
-    InvalidNumber(String),
-
-    #[error("Argument out of range: {0}")]
-    OutOfRange(String),
 }
 
 /// A helper for parsing command arguments with better error handling.
@@ -67,18 +61,6 @@ impl<'a> ArgumentParser<'a> {
         }
     }
 
-    /// Parses exactly N arguments of the same type.
-    pub fn next_n<T, const N: usize>(&mut self) -> Result<[T; N], ParseError>
-    where
-        T: std::str::FromStr + Default + Copy,
-        T::Err: std::fmt::Display,
-    {
-        let mut result = [T::default(); N];
-        for item in result.iter_mut() {
-            *item = self.next()?;
-        }
-        Ok(result)
-    }
 
     /// Parses a tuple of different types.
     pub fn next_tuple<T1, T2>(&mut self) -> Result<(T1, T2), ParseError>
@@ -117,11 +99,6 @@ impl<'a> ArgumentParser<'a> {
         T4::Err: std::fmt::Display,
     {
         Ok((self.next()?, self.next()?, self.next()?, self.next()?))
-    }
-
-    /// Returns the number of arguments consumed so far.
-    pub fn consumed_count(&self) -> usize {
-        self.consumed
     }
 
     /// Helper function for parsing commands/responses with no arguments.
@@ -200,28 +177,6 @@ impl<'a> ArgumentParser<'a> {
         parser.finish()?;
         Ok(f(arg1, arg2, arg3))
     }
-
-    /// Helper function for parsing commands/responses with four arguments.
-    pub fn parse_four_args<T1, T2, T3, T4, R, E>(
-        line: &str,
-        f: impl FnOnce(T1, T2, T3, T4) -> R,
-    ) -> Result<R, E>
-    where
-        T1: std::str::FromStr,
-        T2: std::str::FromStr,
-        T3: std::str::FromStr,
-        T4: std::str::FromStr,
-        T1::Err: std::fmt::Display,
-        T2::Err: std::fmt::Display,
-        T3::Err: std::fmt::Display,
-        T4::Err: std::fmt::Display,
-        E: From<ParseError>,
-    {
-        let mut parser = ArgumentParser::new(line);
-        let (arg1, arg2, arg3, arg4): (T1, T2, T3, T4) = parser.next_tuple4()?;
-        parser.finish()?;
-        Ok(f(arg1, arg2, arg3, arg4))
-    }
 }
 
 #[cfg(test)]
@@ -273,11 +228,4 @@ mod tests {
         parser.finish().unwrap();
     }
 
-    #[test]
-    fn test_array_parsing() {
-        let mut parser = ArgumentParser::new("test 1 2 3");
-        let values: [u32; 3] = parser.next_n().unwrap();
-        assert_eq!(values, [1, 2, 3]);
-        parser.finish().unwrap();
-    }
 }

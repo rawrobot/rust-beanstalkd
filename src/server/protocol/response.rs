@@ -45,7 +45,7 @@ pub enum Response {
     Using(String),
 
     #[serde(rename = "WATCHING")]
-    Watching(u32),
+    Watching(u64),
 
     #[serde(rename = "DELETED")]
     Deleted,
@@ -57,7 +57,7 @@ pub enum Response {
     Touched,
 
     #[serde(rename = "KICKED")]
-    Kicked(u32),
+    Kicked(u64),
 
     #[serde(rename = "PAUSED")]
     Paused,
@@ -155,7 +155,7 @@ impl Response {
             "INSERTED" => ArgumentParser::parse_single_u64(line, Response::Inserted),
             "INTERNAL_ERROR" => ArgumentParser::parse_no_args(line, Response::InternalError),
             "JOB_TOO_BIG" => ArgumentParser::parse_no_args(line, Response::JobTooBig),
-            "KICKED" => ArgumentParser::parse_single_u32(line, Response::Kicked),
+            "KICKED" => ArgumentParser::parse_single_u64(line, Response::Kicked),
             "NOT_FOUND" => ArgumentParser::parse_no_args(line, Response::NotFound),
             "NOT_IGNORED" => ArgumentParser::parse_no_args(line, Response::NotIgnored),
             "OK" => Self::parse_ok(line, body),
@@ -168,7 +168,7 @@ impl Response {
             "TOUCHED" => ArgumentParser::parse_no_args(line, Response::Touched),
             "UNKNOWN_COMMAND" => ArgumentParser::parse_no_args(line, Response::UnknownCommand),
             "USING" => ArgumentParser::parse_single_string(line, Response::Using),
-            "WATCHING" => ArgumentParser::parse_single_u32(line, Response::Watching),
+            "WATCHING" => ArgumentParser::parse_single_u64(line, Response::Watching),
             _ => Err(ResponseError::UnknownResponse(resp)),
         }
     }
@@ -662,8 +662,8 @@ mod tests {
         let resp = parse_response(&format!("INSERTED {}", u64::MAX), None).unwrap();
         assert!(matches!(resp, Response::Inserted(id) if id == u64::MAX));
 
-        let resp = parse_response(&format!("WATCHING {}", u32::MAX), None).unwrap();
-        assert!(matches!(resp, Response::Watching(count) if count == u32::MAX));
+        let resp = parse_response(&format!("WATCHING {}", u64::MAX), None).unwrap();
+        assert!(matches!(resp, Response::Watching(count) if count == u64::MAX));
 
         // Test zero values
         let resp = parse_response("INSERTED 0", None).unwrap();

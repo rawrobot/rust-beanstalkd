@@ -1,22 +1,26 @@
+
 //! Represents the global server state.
 
 use super::job::Job;
 use super::tube::Tube;
+use super::ids::{JobId, ConnectionId, JobIdGenerator, ConnectionIdGenerator};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use std::time::Duration;
 use tokio::sync::{Mutex, RwLock};
+use tokio_util::sync::CancellationToken;
 
 /// Metadata about a client connection
 #[derive(Debug, Clone)]
 pub struct ConnectionMetadata {
-    pub id: u64,
+    pub id: ConnectionId,
     pub used_tube: String,
     pub watch_list: HashSet<String>,
-    pub reserved_jobs: HashSet<u64>,
+    pub reserved_jobs: HashSet<JobId>,
 }
 
 impl ConnectionMetadata {
-    pub fn new(id: u64) -> Self {
+    pub fn new(id: ConnectionId) -> Self {
         let mut watch_list = HashSet::new();
         watch_list.insert("default".to_string());
 
@@ -45,14 +49,12 @@ impl ConnectionMetadata {
 pub struct ServerState {
     /// All tubes in the system, indexed by name.
     tubes: RwLock<HashMap<String, Arc<Tube>>>,
-    /// All jobs in the system, indexed by ID.
-    jobs: RwLock<HashMap<u64, Arc<Mutex<Job>>>>,
-    /// Next job ID to assign.
-    next_job_id: Mutex<u64>,
+    /// Job ID generator.
+    job_id_generator: JobIdGenerator,
     /// Connection metadata, indexed by connection ID.
-    connections: RwLock<HashMap<u64, Arc<Mutex<ConnectionMetadata>>>>,
-    /// Next connection ID to assign.
-    next_connection_id: Mutex<u64>,
+    connections: RwLock<HashMap<ConnectionId, Arc<Mutex<ConnectionMetadata>>>>,
+    /// Connection ID generator.
+    connection_id_generator: ConnectionIdGenerator,
 }
 
 impl ServerState {
@@ -63,10 +65,9 @@ impl ServerState {
 
         Self {
             tubes: RwLock::new(tubes),
-            jobs: RwLock::new(HashMap::new()),
-            next_job_id: Mutex::new(1),
+            job_id_generator: JobIdGenerator::new(),
             connections: RwLock::new(HashMap::new()),
-            next_connection_id: Mutex::new(1),
+            connection_id_generator: ConnectionIdGenerator::new(),
         }
     }
 
@@ -103,56 +104,41 @@ impl ServerState {
     }
 
     /// Generates the next job ID.
-    pub async fn next_job_id(&self) -> u64 {
-        let mut id = self.next_job_id.lock().await;
-        let current = *id;
-        *id += 1;
-        current
-    }
-
-    /// Adds a job to the system.
-    pub async fn add_job(&self, job: Job) -> u64 {
-        let job_id = job.id;
-        let jobs = &mut *self.jobs.write().await;
-        jobs.insert(job_id, Arc::new(Mutex::new(job)));
-        job_id
+    pub fn next_job_id(&self) -> JobId {
+        self.job_id_generator.next()
     }
 
     /// Gets a job by ID.
-    pub async fn get_job(&self, job_id: u64) -> Option<Arc<Mutex<Job>>> {
-        let jobs = self.jobs.read().await;
-        jobs.get(&job_id).cloned()
-    }
-
-    /// Removes a job from the system.
-    pub async fn remove_job(&self, job_id: u64) -> bool {
-        let mut jobs = self.jobs.write().await;
-        jobs.remove(&job_id).is_some()
+    pub async fn get_job(&self, job_id: JobId) -> Option<(Arc<Tube>, Arc<Mutex<Job>>)> {
+        let tubes = self.tubes.read().await;
+        for tube in tubes.values() {
+            if let Some(job) = tube.get_job(job_id).await {
+                return Some((tube.clone(), job));
+            }
+        }
+        None
     }
 
     /// Generates the next connection ID.
-    pub async fn next_connection_id(&self) -> u64 {
-        let mut id = self.next_connection_id.lock().await;
-        let current = *id;
-        *id += 1;
-        current
+    pub fn next_connection_id(&self) -> ConnectionId {
+        self.connection_id_generator.next()
     }
 
     /// Adds a connection to the system.
-    pub async fn add_connection(&self, connection_id: u64) {
+    pub async fn add_connection(&self, connection_id: ConnectionId) {
         let metadata = ConnectionMetadata::new(connection_id);
         let connections = &mut *self.connections.write().await;
         connections.insert(connection_id, Arc::new(Mutex::new(metadata)));
     }
 
     /// Removes a connection from the system.
-    pub async fn remove_connection(&self, conn_id: u64) -> bool {
+    pub async fn remove_connection(&self, conn_id: ConnectionId) -> bool {
         let mut connections = self.connections.write().await;
         connections.remove(&conn_id).is_some()
     }
 
     /// Gets the tube currently being used by a connection.
-    pub async fn get_connection_used_tube(&self, conn_id: u64) -> Option<String> {
+    pub async fn get_connection_used_tube(&self, conn_id: ConnectionId) -> Option<String> {
         let connections = self.connections.read().await;
         if let Some(con) = connections.get(&conn_id) {
             let metadata = con.lock().await;
@@ -163,7 +149,7 @@ impl ServerState {
     }
 
     /// Sets the tube currently being used by a connection.
-    pub async fn set_connection_used_tube(&self, conn_id: u64, tube: String) {
+    pub async fn set_connection_used_tube(&self, conn_id: ConnectionId, tube: String) {
         let mut connections = self.connections.write().await;
         if let Some(connection) = connections.get_mut(&conn_id) {
             let mut connection = connection.lock().await;
@@ -171,7 +157,7 @@ impl ServerState {
         }
     }
     /// Gets the list of tubes being watched by a connection.
-    pub async fn get_connection_watch_list(&self, connection_id: u64) -> Option<HashSet<String>> {
+    pub async fn get_connection_watch_list(&self, connection_id: ConnectionId) -> Option<HashSet<String>> {
         let connections = self.connections.read().await;
         if let Some(conn_arc) = connections.get(&connection_id) {
             let conn = conn_arc.lock().await;
@@ -182,7 +168,7 @@ impl ServerState {
     }
 
     /// Adds a tube to a connection's watch list.
-    pub async fn watch_tube(&self, connection_id: u64, tube: String) -> u32 {
+    pub async fn watch_tube(&self, connection_id: ConnectionId, tube: String) -> u32 {
         let connections = self.connections.read().await;
         if let Some(conn_arc) = connections.get(&connection_id) {
             let mut conn = conn_arc.lock().await;
@@ -194,7 +180,7 @@ impl ServerState {
     }
 
     /// Removes a tube from a connection's watch list.
-    pub async fn ignore_tube(&self, connection_id: u64, tube: &str) -> u32 {
+    pub async fn ignore_tube(&self, connection_id: ConnectionId, tube: &str) -> u32 {
         let connections = self.connections.read().await;
         if let Some(conn_arc) = connections.get(&connection_id) {
             let mut conn = conn_arc.lock().await;
@@ -205,7 +191,7 @@ impl ServerState {
     }
 
     /// Adds a job to a connection's reserved jobs list.
-    pub async fn add_reserved_job(&self, connection_id: u64, job_id: u64) {
+    pub async fn add_reserved_job(&self, connection_id: ConnectionId, job_id: JobId) {
         let connections = self.connections.read().await;
         if let Some(conn_arc) = connections.get(&connection_id) {
             let mut conn = conn_arc.lock().await;
@@ -214,7 +200,7 @@ impl ServerState {
     }
 
     /// Removes a job from a connection's reserved jobs list.
-    pub async fn remove_reserved_job(&self, connection_id: u64, job_id: u64) -> bool {
+    pub async fn remove_reserved_job(&self, connection_id: ConnectionId, job_id: JobId) -> bool {
         let connections = self.connections.read().await;
         if let Some(conn_arc) = connections.get(&connection_id) {
             let mut conn = conn_arc.lock().await;
@@ -225,7 +211,7 @@ impl ServerState {
     }
 
     /// Gets the list of jobs reserved by a connection.
-    pub async fn get_reserved_jobs(&self, connection_id: u64) -> Option<HashSet<u64>> {
+    pub async fn get_reserved_jobs(&self, connection_id: ConnectionId) -> Option<HashSet<JobId>> {
         let connections = self.connections.read().await;
         if let Some(conn_arc) = connections.get(&connection_id) {
             let conn = conn_arc.lock().await;
@@ -238,29 +224,54 @@ impl ServerState {
     /// Gets server-wide statistics.
     pub async fn get_server_stats(&self) -> HashMap<String, String> {
         let mut stats = HashMap::new();
-
         let tubes = self.tubes.read().await;
-        let jobs = self.jobs.read().await;
         let connections = self.connections.read().await;
 
         stats.insert("current-tubes".to_string(), tubes.len().to_string());
-        stats.insert("total-jobs".to_string(), jobs.len().to_string());
         stats.insert(
             "current-connections".to_string(),
             connections.len().to_string(),
         );
 
-        // TODO: Add more detailed statistics by aggregating from tubes and jobs
-        stats.insert("current-jobs-ready".to_string(), "0".to_string());
-        stats.insert("current-jobs-reserved".to_string(), "0".to_string());
-        stats.insert("current-jobs-delayed".to_string(), "0".to_string());
-        stats.insert("current-jobs-buried".to_string(), "0".to_string());
+        // ✅ Use actual aggregated statistics
+        let mut total_ready = 0u32;
+        let mut total_reserved = 0u32;
+        let mut total_delayed = 0u32;
+        let mut total_buried = 0u32;
+        let mut total_jobs = 0u64;
+
+        for tube in tubes.values() {
+            let (ready, reserved, delayed, buried, tube_total) = tube.get_job_counts().await;
+            total_ready += ready;
+            total_reserved += reserved;
+            total_delayed += delayed;
+            total_buried += buried;
+            total_jobs += tube_total;
+        }
+
+        stats.insert("current-jobs-ready".to_string(), total_ready.to_string());
+        stats.insert(
+            "current-jobs-reserved".to_string(),
+            total_reserved.to_string(),
+        );
+        stats.insert(
+            "current-jobs-delayed".to_string(),
+            total_delayed.to_string(),
+        );
+        stats.insert("current-jobs-buried".to_string(), total_buried.to_string());
+        stats.insert("total-jobs".to_string(), total_jobs.to_string());
+
+        // Alternative: Use total_current_jobs() for validation
+        // let computed_total: u32 = tubes.values()
+        //     .map(|tube| tube.total_current_jobs().await)
+        //     .sum();
+        // stats.insert("current-jobs-total".to_string(), computed_total.to_string());
 
         stats
     }
 
     /// Adds a tube to a connection's watch list and returns the new count.
-    pub async fn add_connection_watch_tube(&self, connection_id: u64, tube: String) -> u32 {
+    pub async fn add_connection_watch_tube(&self, connection_id: ConnectionId, tube: String) -> u32 {
         let connections = self.connections.read().await;
         if let Some(conn_arc) = connections.get(&connection_id) {
             let mut conn = conn_arc.lock().await;
@@ -275,7 +286,7 @@ impl ServerState {
     /// Returns None if the connection doesn't exist or if the tube couldn't be removed.
     pub async fn remove_connection_watch_tube(
         &self,
-        connection_id: u64,
+        connection_id: ConnectionId,
         tube: &str,
     ) -> Option<u32> {
         let connections = self.connections.read().await;
@@ -292,6 +303,41 @@ impl ServerState {
     pub async fn get_all_tubes(&self) -> Vec<String> {
         let tubes = self.tubes.read().await;
         tubes.keys().cloned().collect()
+    }
+
+    /// Generates the next connection ID and adds the connection to the system.
+    pub async fn add_new_connection(&self) -> ConnectionId {
+        let connection_id = self.next_connection_id();
+        self.add_connection(connection_id).await;
+        connection_id
+    }
+
+    pub fn start_background_processor(
+        self: Arc<Self>,
+        cancellation_token: CancellationToken,
+    ) -> tokio::task::JoinHandle<()> {
+        tokio::spawn(async move {
+            let mut interval = tokio::time::interval(Duration::from_secs(1));
+
+            loop {
+                tokio::select! {
+                    _ = interval.tick() => {
+                        // Process all tubes
+                        let tubes = self.tubes.read().await;
+                        for tube in tubes.values() {
+                            tube.process_delayed_jobs().await;
+                            tube.check_pause_expiration().await;
+                        }
+                    }
+                    _ = cancellation_token.cancelled() => {
+                        println!("Background processor received cancellation signal");
+                        break;
+                    }
+                }
+            }
+
+            println!("Background processor shutting down gracefully");
+        })
     }
 }
 

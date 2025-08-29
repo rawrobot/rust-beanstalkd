@@ -1,8 +1,8 @@
 mod server;
 
+use log::{error, info};
 use server::BeanstalkdServer;
 use std::env;
-use log::{info, error};
 
 fn print_help() {
     println!("Rust Beanstalkd Server");

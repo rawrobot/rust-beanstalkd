@@ -30,7 +30,6 @@ impl BeanstalkdServer {
 
     /// Starts the server on the given address with graceful shutdown support.
     pub async fn run(&mut self, addr: &str) -> Result<(), ServerError> {
-
         // Start background processor
         let background_task = self
             .state

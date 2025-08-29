@@ -1,6 +1,5 @@
-
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Simple type aliases for different ID types
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -71,7 +70,6 @@ pub struct GlobalIdGenerator {
     next_id: AtomicU64,
 }
 
-
 impl GlobalIdGenerator {
     fn new() -> Self {
         Self {
@@ -136,11 +134,11 @@ mod tests {
     fn test_job_id_creation_and_conversion() {
         let job_id = JobId::from(123);
         assert_eq!(job_id.as_u64(), 123);
-        
+
         // Test conversion to u64
         let as_u64: u64 = job_id.into();
         assert_eq!(as_u64, 123);
-        
+
         // Test creation from u64
         let from_u64: JobId = 456u64.into();
         assert_eq!(from_u64.as_u64(), 456);
@@ -150,11 +148,11 @@ mod tests {
     fn test_connection_id_creation_and_conversion() {
         let conn_id = ConnectionId::from(789);
         assert_eq!(conn_id.as_u64(), 789);
-        
+
         // Test conversion to u64
         let as_u64: u64 = conn_id.into();
         assert_eq!(as_u64, 789);
-        
+
         // Test creation from u64
         let from_u64: ConnectionId = 101112u64.into();
         assert_eq!(from_u64.as_u64(), 101112);
@@ -164,18 +162,18 @@ mod tests {
     fn test_singleton_generator_uniqueness() {
         let job_gen = JobIdGenerator::new();
         let conn_gen = ConnectionIdGenerator::new();
-        
+
         let job1 = job_gen.next();
         let job2 = job_gen.next();
         let conn1 = conn_gen.next();
         let conn2 = conn_gen.next();
-        
+
         // All IDs should be unique since they come from the same singleton generator
         let ids = vec![job1.as_u64(), job2.as_u64(), conn1.as_u64(), conn2.as_u64()];
         let mut sorted_ids = ids.clone();
         sorted_ids.sort();
         sorted_ids.dedup();
-        
+
         assert_eq!(ids.len(), sorted_ids.len(), "All IDs should be unique");
     }
 
@@ -183,7 +181,7 @@ mod tests {
     fn test_display() {
         let job_id = JobId::from(123);
         let conn_id = ConnectionId::from(456);
-        
+
         assert_eq!(format!("{}", job_id), "123");
         assert_eq!(format!("{}", conn_id), "456");
     }
@@ -193,7 +191,7 @@ mod tests {
         let job1 = JobId::from(1);
         let job2 = JobId::from(2);
         let job1_copy = JobId::from(1);
-        
+
         assert_eq!(job1, job1_copy);
         assert_ne!(job1, job2);
         assert!(job1 < job2);

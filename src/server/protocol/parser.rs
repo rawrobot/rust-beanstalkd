@@ -61,7 +61,6 @@ impl<'a> ArgumentParser<'a> {
         }
     }
 
-
     /// Parses a tuple of different types.
     pub fn next_tuple<T1, T2>(&mut self) -> Result<(T1, T2), ParseError>
     where
@@ -227,5 +226,4 @@ mod tests {
         assert_eq!(tube, "default-tube");
         parser.finish().unwrap();
     }
-
 }

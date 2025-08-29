@@ -1,9 +1,8 @@
-
 //! Represents the global server state.
 
+use super::ids::{ConnectionId, ConnectionIdGenerator, JobId, JobIdGenerator};
 use super::job::Job;
 use super::tube::Tube;
-use super::ids::{JobId, ConnectionId, JobIdGenerator, ConnectionIdGenerator};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
@@ -157,7 +156,10 @@ impl ServerState {
         }
     }
     /// Gets the list of tubes being watched by a connection.
-    pub async fn get_connection_watch_list(&self, connection_id: ConnectionId) -> Option<HashSet<String>> {
+    pub async fn get_connection_watch_list(
+        &self,
+        connection_id: ConnectionId,
+    ) -> Option<HashSet<String>> {
         let connections = self.connections.read().await;
         if let Some(conn_arc) = connections.get(&connection_id) {
             let conn = conn_arc.lock().await;
@@ -271,7 +273,11 @@ impl ServerState {
     }
 
     /// Adds a tube to a connection's watch list and returns the new count.
-    pub async fn add_connection_watch_tube(&self, connection_id: ConnectionId, tube: String) -> u32 {
+    pub async fn add_connection_watch_tube(
+        &self,
+        connection_id: ConnectionId,
+        tube: String,
+    ) -> u32 {
         let connections = self.connections.read().await;
         if let Some(conn_arc) = connections.get(&connection_id) {
             let mut conn = conn_arc.lock().await;

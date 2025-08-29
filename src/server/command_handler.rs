@@ -1,13 +1,12 @@
-
-use super::protocol::{Command, Response};
 use super::ids::{ConnectionId, JobId};
 use super::job::JobState;
+use super::protocol::{Command, Response};
 use super::server_state::ServerState;
+use log::{debug, info, warn};
 use std::collections::{HashMap, HashSet};
-use std::time::Duration;
 use std::sync::Arc;
+use std::time::Duration;
 use tokio_util::sync::CancellationToken;
-use log::{debug, info};
 
 /// Handles the business logic for beanstalkd commands
 pub struct CommandHandler {
@@ -31,8 +30,11 @@ impl CommandHandler {
 
     /// Process a command and return a response
     pub async fn handle_command(&self, command: Command) -> Response {
-        debug!("Handling command: {:?} for connection {:?}", command, self.connection_id);
-        
+        debug!(
+            "Handling command: {:?} for connection {:?}",
+            command, self.connection_id
+        );
+
         let response = match command {
             Command::Put {
                 pri,
@@ -41,7 +43,10 @@ impl CommandHandler {
                 bytes,
                 data,
             } => {
-                info!("PUT command: pri={}, delay={}, ttr={}, bytes={}", pri, delay, ttr, bytes);
+                info!(
+                    "PUT command: pri={}, delay={}, ttr={}, bytes={}",
+                    pri, delay, ttr, bytes
+                );
                 self.handle_put(pri, delay, ttr, bytes, data).await
             }
             Command::Use { tube } => {
@@ -141,7 +146,7 @@ impl CommandHandler {
                 Response::Quit
             }
         };
-        
+
         debug!("Command response: {:?}", response);
         response
     }
@@ -191,37 +196,44 @@ impl CommandHandler {
         Response::Using(tube)
     }
 
-    async fn handle_reserve(&self) -> Response {
-        let watch_list = self
-            .state
-            .get_connection_watch_list(self.connection_id)
-            .await
-            .unwrap_or_else(|| {
-                let mut set = HashSet::new();
-                set.insert("default".to_string());
-                set
-            });
+async fn handle_reserve(&self) -> Response {
+    let watch_list = self
+        .state
+        .get_connection_watch_list(self.connection_id)
+        .await
+        .unwrap_or_else(|| {
+            warn!("No watch list found for connection {}, using default", self.connection_id);
+            let mut set = HashSet::new();
+            set.insert("default".to_string());
+            set
+        });
 
-        // Try to reserve from watched tubes
-        for tube_name in &watch_list {
-            if let Some(tube) = self.state.get_tube(&tube_name).await
-                && let Some(job_id) = tube.reserve_job().await
-                && let Some((_, job_arc)) = self.state.get_job(job_id).await
-            {
-                let job = job_arc.lock().await;
-                self.state
-                    .add_reserved_job(self.connection_id, job_id)
-                    .await;
-                return Response::Reserved {
-                    id: job_id.as_u64(),
-                    bytes: job.body.len(),
-                    data: job.body.clone(),
-                };
+    for tube_name in &watch_list {
+        if let Some(tube) = self.state.get_tube(tube_name).await {
+            debug!("Tube stats before reserve:\n{}", tube.stats_yaml().await);
+
+            if let Some(job_id) = tube.reserve_job(self.connection_id).await {
+                debug!("Reserved job {} from tube {}", job_id, tube_name);
+                if let Some((_, job_arc)) = self.state.get_job(job_id).await {
+                    let job = job_arc.lock().await;
+                    debug!("Reserved job {} from tube {}", job_id, tube_name);
+
+                    self.state.add_reserved_job(self.connection_id, job_id).await;
+
+                    return Response::Reserved {
+                        id: job_id.as_u64(),
+                        bytes: job.body.len(),
+                        data: job.body.clone(), // consider Arc<[u8]>
+                    };
+                } else {
+                    warn!("Reserved job {} not found in global state", job_id);
+                }
             }
         }
-
-        Response::TimedOut
     }
+
+    Response::TimedOut
+}
 
     async fn handle_reserve_with_timeout(&self, timeout_secs: u32) -> Response {
         let watch_list = self
@@ -548,7 +560,7 @@ impl CommandHandler {
     async fn handle_stats_job(&self, id: JobId) -> Response {
         if let Some((tube, job_arc)) = self.state.get_job(id).await {
             let job = job_arc.lock().await;
-            
+
             // Get the actual job state from the tube
             let state_str = if let Some(tube) = self.state.get_tube(&tube.name).await {
                 match tube.get_job_state(id).await {
@@ -561,7 +573,7 @@ impl CommandHandler {
             } else {
                 "unknown"
             };
-            
+
             let stats = HashMap::from([
                 ("id".to_string(), id.as_u64().to_string()),
                 ("tube".to_string(), tube.name.clone()),
@@ -638,7 +650,7 @@ impl CommandHandler {
     async fn try_reserve_from_tubes(&self, watch_list: &HashSet<String>) -> Option<Response> {
         for tube_name in watch_list {
             if let Some(tube) = self.state.get_tube(tube_name).await
-                && let Some(job_id) = tube.reserve_job().await
+                && let Some(job_id) = tube.reserve_job(self.connection_id).await
             {
                 if let Some((_, job_arc)) = self.state.get_job(job_id).await {
                     let job = job_arc.lock().await;
@@ -675,6 +687,7 @@ impl CommandHandler {
 
                     if let Some(job_id) = tube
                         .reserve_job_with_timeout(
+                            self.connection_id,
                             Some(remaining),
                             self.cancellation_token.clone(),
                         )
